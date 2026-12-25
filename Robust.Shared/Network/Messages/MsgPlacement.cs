@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Numerics;
 using Lidgren.Network;
 using Robust.Shared.Enums;
@@ -24,6 +24,9 @@ namespace Robust.Shared.Network.Messages
         public bool Replacement { get; set; }
         public bool IsTile { get; set; }
         public int TileType { get; set; }
+        // Sirius
+        public byte TileLayer { get; set; } = 1;
+        public byte TileAlpha { get; set; } = 255;
         public string EntityTemplateName { get; set; }
         public NetCoordinates NetCoordinates { get; set; }
         public Direction DirRcv { get; set; }
@@ -50,7 +53,24 @@ namespace Robust.Shared.Network.Messages
                     IsTile = buffer.ReadBoolean();
                     Replacement = buffer.ReadBoolean();
 
-                    if (IsTile) TileType = buffer.ReadInt32();
+                    if (IsTile)
+                    {
+                        TileType = buffer.ReadInt32();
+                        // Sirius: optional fields for older clients.
+                        if (buffer.Position < buffer.LengthBits)
+                        {
+                            try
+                            {
+                                TileLayer = buffer.ReadByte();
+                                TileAlpha = buffer.ReadByte();
+                            }
+                            catch
+                            {
+                                TileLayer = 1;
+                                TileAlpha = 255;
+                            }
+                        }
+                    }
                     else EntityTemplateName = buffer.ReadString();
 
                     NetCoordinates = buffer.ReadNetCoordinates();
@@ -62,6 +82,19 @@ namespace Robust.Shared.Network.Messages
                     IsTile = buffer.ReadBoolean();
                     ObjType = buffer.ReadString();
                     AlignOption = buffer.ReadString();
+                    if (IsTile && buffer.Position < buffer.LengthBits)
+                    {
+                        try
+                        {
+                            TileLayer = buffer.ReadByte();
+                            TileAlpha = buffer.ReadByte();
+                        }
+                        catch
+                        {
+                            TileLayer = 1;
+                            TileAlpha = 255;
+                        }
+                    }
                     break;
                 case PlacementManagerMessage.CancelPlacement:
                 case PlacementManagerMessage.PlacementFailed:
@@ -87,7 +120,13 @@ namespace Robust.Shared.Network.Messages
                     buffer.Write(IsTile);
                     buffer.Write(Replacement);
 
-                    if(IsTile) buffer.Write(TileType);
+                    if(IsTile)
+                    {
+                        buffer.Write(TileType);
+                        // Sirius
+                        buffer.Write(TileLayer);
+                        buffer.Write(TileAlpha);
+                    }
                     else buffer.Write(EntityTemplateName);
 
                     buffer.Write(NetCoordinates);
@@ -99,6 +138,12 @@ namespace Robust.Shared.Network.Messages
                     buffer.Write(IsTile);
                     buffer.Write(ObjType);
                     buffer.Write(AlignOption);
+                    if (IsTile)
+                    {
+                        // Sirius
+                        buffer.Write(TileLayer);
+                        buffer.Write(TileAlpha);
+                    }
                     break;
                 case PlacementManagerMessage.CancelPlacement:
                 case PlacementManagerMessage.PlacementFailed:

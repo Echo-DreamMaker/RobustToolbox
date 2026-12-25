@@ -179,13 +179,14 @@ namespace Robust.Server.Placement
             else
             {
                 if (_tileDefinitionManager[tileType].AllowRotationMirror)
-                    PlaceNewTile(tileType, coordinates, msg.MsgChannel.UserId, Tile.DirectionToByte(dirRcv), msg.Mirrored);
+                    PlaceNewTile(tileType, coordinates, msg.MsgChannel.UserId, Tile.DirectionToByte(dirRcv), msg.Mirrored, msg.TileLayer, msg.TileAlpha);
                 else
-                    PlaceNewTile(tileType, coordinates, msg.MsgChannel.UserId, Tile.DirectionToByte(Direction.South), false);
+                    PlaceNewTile(tileType, coordinates, msg.MsgChannel.UserId, Tile.DirectionToByte(Direction.South), false, msg.TileLayer, msg.TileAlpha);
             }
         }
 
-        private void PlaceNewTile(int tileType, EntityCoordinates coordinates, NetUserId placingUserId, byte direction, bool mirrored)
+        private void PlaceNewTile(int tileType, EntityCoordinates coordinates, NetUserId placingUserId, byte direction, bool mirrored,
+            byte layer = 1, byte alpha = 255)
         {
             if (!coordinates.IsValid(_entityManager)) return;
 
@@ -197,7 +198,15 @@ namespace Robust.Server.Placement
             if (_entityManager.TryGetComponent(coordinates.EntityId, out grid)
                 || mapSystem.TryFindGridAt(_xformSystem.ToMapCoordinates(coordinates), out gridId, out grid))
             {
-                mapSystem.SetTile(gridId, grid, coordinates, new Tile(tileType, rotationMirroring: (byte)(direction + (mirrored ? 4 : 0))));
+                var indices = mapSystem.TileIndicesFor(gridId, grid, coordinates);
+                var tileLayer = (TileLayer) Math.Clamp((int) layer, 0, (int) TileLayer.Roof);
+                var data = tileType == 0
+                    ? TileLayerData.Empty
+                    : new TileLayerData(tileType, 0, 0, (byte)(direction + (mirrored ? 4 : 0)), alpha);
+                if (tileLayer == TileLayer.Surface && alpha == 255)
+                    mapSystem.SetTile(gridId, grid, indices, data.ToTile());
+                else
+                    mapSystem.SetTileLayer(gridId, grid, indices, tileLayer, data);
 
                 var placementEraseEvent = new PlacementTileEvent(tileType, coordinates, placingUserId);
                 _entityManager.EventBus.RaiseEvent(EventSource.Local, placementEraseEvent);
@@ -211,7 +220,12 @@ namespace Robust.Server.Placement
 
                 _xformSystem.SetWorldPosition(newGridXform, coordinates.Position - newGrid.Comp.TileSizeHalfVector); // assume bottom left tile origin
                 var tilePos = mapSystem.WorldToTile(newGrid.Owner, newGrid.Comp, coordinates.Position);
-                mapSystem.SetTile(newGrid.Owner, newGrid.Comp, tilePos, new Tile(tileType, rotationMirroring: (byte)(direction + (mirrored ? 4 : 0))));
+                var tileLayer = (TileLayer) Math.Clamp((int) layer, 0, (int) TileLayer.Roof);
+                var data = new TileLayerData(tileType, 0, 0, (byte)(direction + (mirrored ? 4 : 0)), alpha);
+                if (tileLayer == TileLayer.Surface && alpha == 255)
+                    mapSystem.SetTile(newGrid.Owner, newGrid.Comp, tilePos, data.ToTile());
+                else
+                    mapSystem.SetTileLayer(newGrid.Owner, newGrid.Comp, tilePos, tileLayer, data);
 
                 var placementEraseEvent = new PlacementTileEvent(tileType, coordinates, placingUserId);
                 _entityManager.EventBus.RaiseEvent(EventSource.Local, placementEraseEvent);

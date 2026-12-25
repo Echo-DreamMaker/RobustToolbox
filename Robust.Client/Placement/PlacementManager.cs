@@ -837,6 +837,9 @@ namespace Robust.Client.Placement
             {
                 message.TileType = CurrentPermission.TileType;
                 message.Mirrored = Mirrored;
+                // Sirius
+                message.TileLayer = CurrentPermission.TileLayer;
+                message.TileAlpha = CurrentPermission.TileAlpha;
             }
             else
             {

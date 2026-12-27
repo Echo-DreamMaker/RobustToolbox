@@ -36,9 +36,12 @@ namespace Robust.Shared.Input.Binding
         /// should usually be typeof(this) - same type as the calling class.</typeparam>
         public static void Unregister<TOwner>()
         {
-            if (IoCManager.Resolve<IEntitySystemManager>().TryGetEntitySystem<SharedInputSystem>(out var inputSystem))
+            // #Sirius Fix: при завершении/переподключении клиента SharedInputSystem может уже не иметь
+            // инициализированного реестра привязок — не роняем отключение NRE.
+            if (IoCManager.Resolve<IEntitySystemManager>().TryGetEntitySystem<SharedInputSystem>(out var inputSystem) &&
+                inputSystem.BindRegistry is { } bindRegistry)
             {
-                Unregister<TOwner>(inputSystem.BindRegistry);
+                Unregister<TOwner>(bindRegistry);
             }
         }
 

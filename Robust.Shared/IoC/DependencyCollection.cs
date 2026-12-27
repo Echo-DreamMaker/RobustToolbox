@@ -157,6 +157,19 @@ namespace Robust.Shared.IoC
                     return true;
                 }
 
+                // #Sirius Fix: fallback for duplicate assembly/type identity in dev no-ALC loads.
+                if (objectType.FullName != null)
+                {
+                    foreach (var (registeredType, service) in services)
+                    {
+                        if (registeredType.FullName == objectType.FullName)
+                        {
+                            instance = service;
+                            return true;
+                        }
+                    }
+                }
+
                 return _parentCollection is not null && _parentCollection.TryResolveType(objectType, out instance);
             }
 
@@ -638,6 +651,16 @@ namespace Robust.Shared.IoC
                 return dep;
             }
 
+            // #Sirius Fix: fallback for duplicate assembly/type identity in dev no-ALC loads.
+            if (fieldType.FullName != null)
+            {
+                foreach (var (registeredType, service) in services)
+                {
+                    if (registeredType.FullName == fieldType.FullName)
+                        return service;
+                }
+            }
+
             // IDependencyCollection resolves to this collection by default,
             // while allowing an explicitly registered service to override it.
             if (fieldType == typeof(IDependencyCollection))
@@ -664,7 +687,23 @@ namespace Robust.Shared.IoC
                     continue;
                 }
 
-                field.SetValue(obj, ResolveForInjection(type, field.FieldType, _services));
+                var val = ResolveForInjection(type, field.FieldType, _services);
+                try
+                {
+                    field.SetValue(obj, val);
+                }
+                catch (ArgumentException ex)
+                {
+                    // #Sirius Fix: expose duplicate assembly identity details for RT 299 migration debugging.
+                    var expectedAsms = string.Join(" | ", System.AppDomain.CurrentDomain.GetAssemblies()
+                        .Where(a => a.GetName().Name == field.FieldType.Assembly.GetName().Name)
+                        .Select(a => $"{a.FullName} @ {a.Location}"));
+                    var gotAsms = string.Join(" | ", System.AppDomain.CurrentDomain.GetAssemblies()
+                        .Where(a => val != null && a.GetName().Name == val.GetType().Assembly.GetName().Name)
+                        .Select(a => $"{a.FullName} @ {a.Location}"));
+                    throw new ArgumentException(
+                        $"DI identity mismatch: {type.FullName}.{field.Name} expects {field.FieldType} [{field.FieldType.Assembly.Location}] but got {val?.GetType()} [{val?.GetType().Assembly.Location}]. ExpectedAsms=[{expectedAsms}] GotAsms=[{gotAsms}]", ex);
+                }
             }
         }
 
@@ -723,15 +762,31 @@ namespace Robust.Shared.IoC
                 // Not using Resolve<T>() because we're literally building it right now.
                 if (!TryResolveType(field.FieldType, out var service))
                 {
-                    // IDependencyCollection resolves to this collection by default,
-                    // while allowing an explicitly registered service to override it.
-                    if (field.FieldType == typeof(IDependencyCollection))
+                    // #Sirius Fix: fallback for duplicate assembly/type identity in dev no-ALC loads.
+                    if (field.FieldType.FullName != null)
                     {
-                        service = this;
+                        foreach (var (registeredType, registeredService) in _services)
+                        {
+                            if (registeredType.FullName == field.FieldType.FullName)
+                            {
+                                service = registeredService;
+                                break;
+                            }
+                        }
                     }
-                    else
+
+                    if (service == null)
                     {
-                        throw new UnregisteredDependencyException(type, field.FieldType, field.Name);
+                        // IDependencyCollection resolves to this collection by default,
+                        // while allowing an explicitly registered service to override it.
+                        if (field.FieldType == typeof(IDependencyCollection))
+                        {
+                            service = this;
+                        }
+                        else
+                        {
+                            throw new UnregisteredDependencyException(type, field.FieldType, field.Name);
+                        }
                     }
                 }
 

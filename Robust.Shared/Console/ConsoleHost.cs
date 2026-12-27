@@ -195,8 +195,9 @@ namespace Robust.Shared.Console
         /// <inheritdoc />
         public void UnregisterCommand(string command)
         {
+            // #Sirius Fix: tolerate missing command on shutdown/partial-init teardown paths.
             if (!RegisteredCommands.TryGetValue(command, out var cmd))
-                throw new KeyNotFoundException($"Command {command} is not registered.");
+                return;
 
             if (_autoRegisteredCommands.Contains(command))
                 throw new InvalidOperationException(

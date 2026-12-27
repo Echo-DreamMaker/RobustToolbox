@@ -820,7 +820,8 @@ namespace Robust.Shared.Prototypes
         {
             if (!_kinds.TryGetValue(typeof(T), out var index))
             {
-                throw new UnknownPrototypeException(id, typeof(T));
+                // #Sirius Fix: keep "Has/Try" APIs non-fatal when a kind is unavailable.
+                return false;
             }
 
             return index.Instances.ContainsKey(id);
@@ -869,7 +870,10 @@ namespace Robust.Shared.Prototypes
         {
             if (!_kinds.TryGetValue(kind, out var index))
             {
-                throw new UnknownPrototypeException(id, kind);
+                // #Sirius Fix: RT 299 throws on unknown kind; content code uses TryIndex as a safe probe.
+                // Return false instead of crashing when a kind is unavailable.
+                prototype = null;
+                return false;
             }
 
             return index.Instances.TryGetValue(id, out prototype);
@@ -960,7 +964,8 @@ namespace Robust.Shared.Prototypes
         {
             if (!_kinds.TryGetValue(typeof(T), out var index))
             {
-                throw new UnknownPrototypeException(id, typeof(T));
+                // #Sirius Fix: keep Has/Try APIs non-fatal when a kind is unavailable.
+                return false;
             }
 
             return index.RawResults.ContainsKey(id);
@@ -969,14 +974,26 @@ namespace Robust.Shared.Prototypes
         /// <inheritdoc />
         public bool TryGetMapping(Type kind, string id, [NotNullWhen(true)] out MappingDataNode? mappings)
         {
-            var kindData = _kinds[kind];
+            if (!_kinds.TryGetValue(kind, out var kindData))
+            {
+                // #Sirius Fix: keep Has/Try APIs non-fatal when a kind is unavailable.
+                mappings = null;
+                return false;
+            }
+
             return TryGetResolvedMapping(kind, kindData, id, out mappings);
         }
 
         public bool TryGetMapping<T>(string id, [NotNullWhen(true)] out MappingDataNode? mappings)
         {
             var kind = typeof(T);
-            var kindData = _kinds[kind];
+            if (!_kinds.TryGetValue(kind, out var kindData))
+            {
+                // #Sirius Fix: keep Has/Try APIs non-fatal when a kind is unavailable.
+                mappings = null;
+                return false;
+            }
+
             return TryGetResolvedMapping(kind, kindData, id, out mappings);
         }
 

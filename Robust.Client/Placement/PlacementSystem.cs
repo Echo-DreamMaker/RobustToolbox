@@ -329,8 +329,12 @@ namespace Robust.Client.Placement
             base.Shutdown();
 
             CommandBinds.Unregister<PlacementSystem>();
-            _overlayManager.RemoveOverlay(_drawOverlay);
-            _drawOverlay.Dispose();
+            // #Sirius Fix: при неуспешном/частичном подключении overlay может быть не инициализирован.
+            if (_drawOverlay != null)
+            {
+                _overlayManager.RemoveOverlay(_drawOverlay);
+                _drawOverlay.Dispose();
+            }
         }
 
         [SubscribeLocalEvent]

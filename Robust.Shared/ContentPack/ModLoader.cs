@@ -166,8 +166,8 @@ namespace Robust.Shared.ContentPack
                 {
                     // If possible, load from disk path instead.
                     // This probably improves performance or something and makes debugging etc more reliable.
-                    // Not when sandboxing, the file could have changed since it was checked.
-                    if (!_sandboxingEnabled && _res.TryGetDiskFilePath(path, out var diskPath))
+                    // #Sirius Fix: in no-ALC dev mode also prefer disk path to preserve assembly identity.
+                    if (_res.TryGetDiskFilePath(path, out var diskPath) && (!_sandboxingEnabled || !_useLoadContext))
                     {
                         LoadGameAssembly(diskPath, skipVerify: true);
                     }
@@ -251,7 +251,36 @@ namespace Robust.Shared.ContentPack
             }
             else
             {
-                gameAssembly = Assembly.Load(assembly.CopyToArray(), symbols?.CopyToArray());
+                // #Sirius Fix: avoid duplicate assembly identity in dev/no-ALC mode.
+                var bytes = assembly.CopyToArray();
+                var symBytes = symbols?.CopyToArray();
+                string? asmName = null;
+                try
+                {
+                    using var pe = new PEReader(new MemoryStream(bytes));
+                    var reader = pe.GetMetadataReader();
+                    asmName = reader.GetString(reader.GetAssemblyDefinition().Name);
+                }
+                catch
+                {
+                    // Fall back to loading if metadata can't be read.
+                }
+
+                Assembly? existing = null;
+                if (asmName != null)
+                {
+                    existing = AppDomain.CurrentDomain.GetAssemblies()
+                        .FirstOrDefault(a => string.Equals(a.GetName().Name, asmName, StringComparison.Ordinal));
+                }
+
+                if (existing != null)
+                {
+                    gameAssembly = existing;
+                }
+                else
+                {
+                    gameAssembly = Assembly.Load(bytes, symBytes);
+                }
             }
 
             InitMod(gameAssembly);
@@ -263,7 +292,23 @@ namespace Robust.Shared.ContentPack
             {
                 // Make sure to load the same data that gets checked.
                 using var data = new MemoryStream(File.ReadAllBytes(diskPath));
-                LoadGameAssembly(data);
+                if (!MakeTypeChecker().CheckAssembly(data))
+                    throw new TypeCheckFailedException();
+
+                // #Sirius Fix: verify bytes but load from disk in no-ALC mode to preserve assembly identity.
+                if (_useLoadContext)
+                {
+                    data.Position = 0;
+                    var alcAssembly = _loadContext.LoadFromStream(data);
+                    InitMod(alcAssembly);
+                    return;
+                }
+
+                var name = AssemblyName.GetAssemblyName(diskPath);
+                var verifiedAssembly = AppDomain.CurrentDomain.GetAssemblies()
+                    .FirstOrDefault(a => string.Equals(a.GetName().Name, name.Name, StringComparison.Ordinal))
+                    ?? Assembly.LoadFrom(diskPath);
+                InitMod(verifiedAssembly);
                 return;
             }
 
@@ -279,7 +324,11 @@ namespace Robust.Shared.ContentPack
             }
             else
             {
-                assembly = Assembly.LoadFrom(diskPath);
+                // #Sirius Fix: avoid duplicate assembly identity in dev/no-ALC mode.
+                var name = AssemblyName.GetAssemblyName(diskPath);
+                assembly = AppDomain.CurrentDomain.GetAssemblies()
+                    .FirstOrDefault(a => string.Equals(a.GetName().Name, name.Name, StringComparison.Ordinal))
+                    ?? Assembly.LoadFrom(diskPath);
             }
 
             InitMod(assembly);

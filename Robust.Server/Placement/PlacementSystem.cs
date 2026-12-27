@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Numerics;
 using Robust.Server.GameObjects;
@@ -212,7 +213,7 @@ public sealed partial class PlacementSystem : SharedPlacementSystem
             : new TileLayerData(tile.TypeId, 0, 0, (byte)tile.RotationMirroring, alpha);
         foreach (var index in indices)
         {
-            _maps.SetTileLayer(grid, index, layer, data);
+            _maps.SetTileLayer(grid.Owner, grid.Comp, index, layer, data);
         }
 
         return new PlacementGridTiles(grid.Owner, createdGrid, [..indices]);

@@ -9,7 +9,7 @@ namespace Robust.Client.Map
     /// <summary>
     ///     Stores a texture atlas of all the tile definitions for efficient rendering.
     /// </summary>
-    public interface IClydeTileDefinitionManager : ITileDefinitionManager
+    internal interface IClydeTileDefinitionManager : ITileDefinitionManager
     {
         Box2 ErrorTileRegion { get; }
 

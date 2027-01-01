@@ -228,9 +228,8 @@ namespace Robust.Client.Graphics.Clyde
 
         private void _updateChunkMesh(Entity<MapGridComponent> grid, MapChunk chunk, MapChunkData datum)
         {
-            // Sirius: up to 4 layers per cell (Lower, Surface, OnSurface, Roof).
-            Span<ushort> indexBuffer = EnsureSize(ref _chunkMeshBuilderIndexBuffer, _indicesPerChunk(chunk) * 4);
-            Span<Vertex2D> vertexBuffer = EnsureSize(ref _chunkMeshBuilderVertexBuffer, _verticesPerChunk(chunk) * 4);
+            Span<ushort> indexBuffer = EnsureSize(ref _chunkMeshBuilderIndexBuffer, _indicesPerChunk(chunk));
+            Span<Vertex2D> vertexBuffer = EnsureSize(ref _chunkMeshBuilderVertexBuffer, _verticesPerChunk(chunk));
 
             var i = 0;
             var chunkSize = grid.Comp.ChunkSize;
@@ -242,11 +241,34 @@ namespace Robust.Client.Graphics.Clyde
                 {
                     var gridX = x + chunkOriginScaled.X;
                     var gridY = y + chunkOriginScaled.Y;
+                    var tile = chunk.GetTile(x, y);
 
-                    // Sirius: draw in layer order. Roof is rendered by RoofOverlay (occlusion-only), not in the world mesh.
-                    i = WriteLayerTile(i, gridX, gridY, vertexBuffer, indexBuffer, chunk.GetLower(x, y));
-                    i = WriteLayerTile(i, gridX, gridY, vertexBuffer, indexBuffer, chunk.GetTileLayer(x, y, TileLayer.Surface));
-                    i = WriteLayerTile(i, gridX, gridY, vertexBuffer, indexBuffer, chunk.GetOnSurface(x, y));
+                    // Tile render
+                    if (x != chunkSize && y != chunkSize)
+                    {
+                        // ReSharper disable once IntVariableOverflowInUncheckedContext
+                        if (tile.IsEmpty)
+                            continue;
+
+                        var regionMaybe = _tileDefinitionManager.TileAtlasRegion(tile);
+
+                        Box2 region;
+                        if (regionMaybe == null || regionMaybe.Length <= tile.Variant)
+                        {
+                            region = _tileDefinitionManager.ErrorTileRegion;
+                        }
+                        else
+                        {
+                            region = regionMaybe[tile.Variant];
+                        }
+
+                        var rotationMirroring = (_tileDefinitionManager.TryGetDefinition(tile.TypeId, out var tileDef) && tileDef.AllowRotationMirror) ?
+                                                    tile.RotationMirroring
+                                                    : 0;
+
+                        WriteTileToBuffers(i, gridX, gridY, vertexBuffer, indexBuffer, region, rotationMirroring);
+                        i += 1;
+                    }
                 }
             }
 
@@ -264,40 +286,11 @@ namespace Robust.Client.Graphics.Clyde
             datum.Dirty = false;
         }
 
-        // Sirius
-        private int WriteLayerTile(int i, int gridX, int gridY, Span<Vertex2D> vertexBuffer, Span<ushort> indexBuffer, TileLayerData layerData)
-        {
-            if (layerData.IsEmpty)
-                return i;
-
-            var tile = layerData.ToTile();
-            var regionMaybe = _tileDefinitionManager.TileAtlasRegion(tile);
-
-            Box2 region;
-            if (regionMaybe == null || regionMaybe.Length <= tile.Variant)
-            {
-                region = _tileDefinitionManager.ErrorTileRegion;
-            }
-            else
-            {
-                region = regionMaybe[tile.Variant];
-            }
-
-            var rotationMirroring = (_tileDefinitionManager.TryGetDefinition(tile.TypeId, out var tileDef) && tileDef.AllowRotationMirror)
-                ? tile.RotationMirroring
-                : 0;
-
-            var color = Color.White.WithAlpha(layerData.Alpha / 255f);
-            WriteTileToBuffers(i, gridX, gridY, vertexBuffer, indexBuffer, region, rotationMirroring, color);
-            return i + 1;
-        }
-
         private void _updateChunkEdges(Entity<MapGridComponent> grid, MapChunk chunk, MapChunkData datum)
         {
             // Need a buffer that can potentially store all neighbor tiles plus the
             // one-tile phantom border used when the neighboring chunk does not exist.
-            // Sirius: draw edges per layer (Lower, Surface, OnSurface).
-            var edgeTileCount = (chunk.ChunkSize + 2) * (chunk.ChunkSize + 2) * 8 * 3;
+            var edgeTileCount = (chunk.ChunkSize + 2) * (chunk.ChunkSize + 2) * 8;
             Span<ushort> indexBuffer = EnsureSize(ref _chunkMeshBuilderIndexBuffer, edgeTileCount * GetQuadBatchIndexCount());
             Span<Vertex2D> vertexBuffer = EnsureSize(ref _chunkMeshBuilderVertexBuffer, edgeTileCount * 4);
 
@@ -306,65 +299,55 @@ namespace Robust.Client.Graphics.Clyde
             var chunkOriginScaled = chunk.Indices * chunkSize;
             var maps = _entityManager.System<SharedMapSystem>();
 
-            TileLayerData GetLayerTile(Vector2i gridIndices, TileLayer layer)
+            for (var x = -1; x <= chunkSize; x++)
             {
-                if (!maps.TryGetTileRef(grid.Owner, grid.Comp, gridIndices, out var tileRef))
-                    return TileLayerData.Empty;
-
-                return layer == TileLayer.Surface
-                    ? new TileLayerData(tileRef.Tile, maps.GetTileLayer(grid.Owner, grid.Comp, gridIndices, TileLayer.Surface).Alpha)
-                    : maps.GetTileLayer(grid.Owner, grid.Comp, gridIndices, layer);
-            }
-
-            foreach (var layer in new[] { TileLayer.Lower, TileLayer.Surface, TileLayer.OnSurface })
-            {
-                for (var x = -1; x <= chunkSize; x++)
+                for (var y = -1; y <= chunkSize; y++)
                 {
-                    for (var y = -1; y <= chunkSize; y++)
+                    var gridX = x + chunkOriginScaled.X;
+                    var gridY = y + chunkOriginScaled.Y;
+                    var gridIndices = new Vector2i(gridX, gridY);
+                    var cellChunk = SharedMapSystem.GetChunkIndices(gridIndices, chunkSize);
+                    if (cellChunk != chunk.Indices && grid.Comp.Chunks.ContainsKey(cellChunk))
+                        continue;
+
+                    if (!maps.TryGetTile(grid.Comp, gridIndices, out var tile))
+                        tile = Tile.Empty;
+
+                    if (!_tileDefinitionManager.TryGetDefinition(tile.TypeId, out var tileDef))
+                        continue;
+
+                    // Edge render
+                    for (var nx = -1; nx <= 1; nx++)
                     {
-                        var gridX = x + chunkOriginScaled.X;
-                        var gridY = y + chunkOriginScaled.Y;
-                        var gridIndices = new Vector2i(gridX, gridY);
-                        var cellChunk = SharedMapSystem.GetChunkIndices(gridIndices, chunkSize);
-                        if (cellChunk != chunk.Indices && grid.Comp.Chunks.ContainsKey(cellChunk))
-                            continue;
-
-                        var layerTile = GetLayerTile(gridIndices, layer);
-                        if (layerTile.IsEmpty || !_tileDefinitionManager.TryGetDefinition(layerTile.TypeId, out var tileDef))
-                            continue;
-
-                        // Edge render
-                        for (var nx = -1; nx <= 1; nx++)
+                        for (var ny = -1; ny <= 1; ny++)
                         {
-                            for (var ny = -1; ny <= 1; ny++)
-                            {
-                                if (nx == 0 && ny == 0)
-                                    continue;
+                            if (nx == 0 && ny == 0)
+                                continue;
 
-                                var neighborIndices = new Vector2i(gridX + nx, gridY + ny);
-                                var neighborLayer = GetLayerTile(neighborIndices, layer);
-                                if (neighborLayer.IsEmpty || !_tileDefinitionManager.TryGetDefinition(neighborLayer.TypeId, out var neighborDef))
-                                    continue;
+                            var neighborIndices = new Vector2i(gridX + nx, gridY + ny);
+                            if (!maps.TryGetTile(grid.Comp, neighborIndices, out var neighborTile))
+                                neighborTile = Tile.Empty;
 
-                                // If it's the same tile then no edge to be drawn.
-                                if (layerTile.TypeId == neighborLayer.TypeId || neighborDef.EdgeSprites.Count == 0)
-                                    continue;
+                            if (!_tileDefinitionManager.TryGetDefinition(neighborTile.TypeId, out var neighborDef))
+                                continue;
 
-                                // If neighbor is a lower or same priority then us then don't draw on our tile.
-                                if (neighborDef.EdgeSpritePriority <= tileDef.EdgeSpritePriority)
-                                    continue;
+                            // If it's the same tile then no edge to be drawn.
+                            if (tile.TypeId == neighborTile.TypeId || neighborDef.EdgeSprites.Count == 0)
+                                continue;
 
-                                var direction = new Vector2i(nx, ny).AsDirection().GetOpposite();
-                                var regionMaybe = _tileDefinitionManager.TileAtlasRegion(neighborLayer.TypeId, direction);
+                            // If neighbor is a lower or same priority then us then don't draw on our tile.
+                            if (neighborDef.EdgeSpritePriority <= tileDef.EdgeSpritePriority)
+                                continue;
 
-                                if (regionMaybe == null)
-                                    continue;
+                            var direction = new Vector2i(nx, ny).AsDirection().GetOpposite();
+                            var regionMaybe = _tileDefinitionManager.TileAtlasRegion(neighborTile.TypeId, direction);
 
-                                var region = regionMaybe[0];
-                                var color = Color.White.WithAlpha(layerTile.Alpha / 255f);
-                                WriteTileToBuffers(i, gridX, gridY, vertexBuffer, indexBuffer, region, 0, color);
-                                i += 1;
-                            }
+                            if (regionMaybe == null)
+                                continue;
+
+                            var region = regionMaybe[0];
+                            WriteTileToBuffers(i, gridX, gridY, vertexBuffer, indexBuffer, region, 0);
+                            i += 1;
                         }
                     }
                 }
@@ -503,8 +486,7 @@ namespace Robust.Client.Graphics.Clyde
             Span<Vertex2D> vertexBuffer,
             Span<ushort> indexBuffer,
             Box2 region,
-            int rotationMirroring,
-            Color color)
+            int rotationMirroring)
         {
             var rLeftBottom = (region.Left, region.Bottom);
             var rRightBottom = (region.Right, region.Bottom);
@@ -550,25 +532,13 @@ namespace Robust.Client.Graphics.Clyde
             }
 
             var vIdx = i * 4;
-            vertexBuffer[vIdx + 0] = new Vertex2D(gridX, gridY, rLeftBottom.Left, rLeftBottom.Bottom, color);
-            vertexBuffer[vIdx + 1] = new Vertex2D(gridX + 1, gridY, rRightBottom.Right, rRightBottom.Bottom, color);
-            vertexBuffer[vIdx + 2] = new Vertex2D(gridX + 1, gridY + 1, rRightTop.Right, rRightTop.Top, color);
-            vertexBuffer[vIdx + 3] = new Vertex2D(gridX, gridY + 1, rLeftTop.Left, rLeftTop.Top, color);
+            vertexBuffer[vIdx + 0] = new Vertex2D(gridX, gridY, rLeftBottom.Left, rLeftBottom.Bottom, Color.White);
+            vertexBuffer[vIdx + 1] = new Vertex2D(gridX + 1, gridY, rRightBottom.Right, rRightBottom.Bottom, Color.White);
+            vertexBuffer[vIdx + 2] = new Vertex2D(gridX + 1, gridY + 1, rRightTop.Right, rRightTop.Top, Color.White);
+            vertexBuffer[vIdx + 3] = new Vertex2D(gridX, gridY + 1, rLeftTop.Left, rLeftTop.Top, Color.White);
             var nIdx = i * GetQuadBatchIndexCount();
             var tIdx = (ushort)(i * 4);
             QuadBatchIndexWrite(indexBuffer, ref nIdx, tIdx);
-        }
-
-        private void WriteTileToBuffers(
-            int i,
-            int gridX,
-            int gridY,
-            Span<Vertex2D> vertexBuffer,
-            Span<ushort> indexBuffer,
-            Box2 region,
-            int rotationMirroring)
-        {
-            WriteTileToBuffers(i, gridX, gridY, vertexBuffer, indexBuffer, region, rotationMirroring, Color.White);
         }
 
         private sealed class MapChunkData

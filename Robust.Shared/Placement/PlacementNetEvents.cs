@@ -55,6 +55,20 @@ public sealed class RequestPlaceTilesEvent : EntityEventArgs
     // Sirius
     public byte TileLayer { get; set; } = 1;
     public byte TileAlpha { get; set; } = 255;
+
+    // Sirius Add: Content.Client sets this so engine-driven tile placement can carry
+    // the layer/alpha selected in its injected tile spawn UI without patching Robust.Client.
+    public static Func<(byte Layer, byte Alpha)>? CurrentPlacementSelection { get; set; }
+
+    public RequestPlaceTilesEvent()
+    {
+        if (CurrentPlacementSelection is { } selection)
+        {
+            var (layer, alpha) = selection();
+            TileLayer = layer;
+            TileAlpha = alpha;
+        }
+    }
 }
 
 [Serializable, NetSerializable]
